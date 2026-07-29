@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kintsugi Flow — an interactive generative art piece</title>
+<style>
+  :root{
+    --lacquer-deep: #0b1613;
+    --lacquer-mid: #142420;
+    --gold-bright: #f2c94c;
+    --gold-deep: #8a5a00;
+    --ember: #7a2418;
+    --paper: #e9e2d0;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: radial-gradient(ellipse at 50% 20%, var(--lacquer-mid), var(--lacquer-deep) 70%);
+    font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  }
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+  }
+
+  .veil {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: var(--paper);
+    pointer-events: none;
+    transition: opacity 1.4s ease;
+    padding: 0 24px;
+  }
+
+  .veil.hidden { opacity: 0; }
+
+  .veil h1 {
+    font-size: clamp(28px, 5vw, 52px);
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    margin: 0 0 10px 0;
+    background: linear-gradient(120deg, var(--gold-deep), var(--gold-bright) 45%, var(--gold-deep));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .veil p {
+    font-size: clamp(13px, 1.6vw, 16px);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    opacity: 0.55;
+    margin: 0;
+  }
+
+  .hud {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 10px;
+    z-index: 5;
+  }
+
+  .hud button {
+    font-family: inherit;
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--paper);
+    background: rgba(233, 226, 208, 0.06);
+    border: 1px solid rgba(233, 226, 208, 0.22);
+    border-radius: 999px;
+    padding: 9px 18px;
+    cursor: pointer;
+    backdrop-filter: blur(6px);
+    transition: background 0.25s ease, border-color 0.25s ease;
+  }
+
+  .hud button:hover {
+    background: rgba(242, 201, 76, 0.12);
+    border-color: rgba(242, 201, 76, 0.45);
+  }
+
+  .mark {
+    position: fixed;
+    top: 22px;
+    left: 22px;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--paper);
+    opacity: 0.35;
+    z-index: 5;
+  }
+
+  .panel {
+    position: fixed;
+    top: 22px;
+    right: 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+    z-index: 5;
+  }
+
+  .swatches {
+    display: flex;
+    gap: 8px;
+  }
+
+  .swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid rgba(233, 226, 208, 0.25);
+    cursor: pointer;
+    padding: 0;
+    transition: transform 0.2s ease, border-color 0.2s ease;
+  }
+
+  .swatch:hover { transform: scale(1.12); }
+  .swatch.active { border-color: var(--paper); }
+
+  .density {
+    display: flex;
+    gap: 6px;
+  }
+
+  .density button {
+    font-family: inherit;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--paper);
+    background: rgba(233, 226, 208, 0.05);
+    border: 1px solid rgba(233, 226, 208, 0.18);
+    border-radius: 999px;
+    padding: 5px 11px;
+    cursor: pointer;
+    opacity: 0.6;
+    transition: opacity 0.2s ease, background 0.2s ease;
+  }
+
+  .density button.active {
+    opacity: 1;
+    background: rgba(233, 226, 208, 0.14);
+  }
+
+  .mote {
+    position: fixed;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 1;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="stage"></canvas>
+
+<div class="mark">Kintsugi Flow</div>
+
+<div class="veil" id="veil">
+  <h1>Kintsugi Flow</h1>
+  <p>Drag across the surface to mend it in gold</p>
+</div>
+
+<div class="panel">
+  <div class="swatches" id="swatches"></div>
+  <div class="density" id="density">
+    <button data-mode="delicate">Delicate</button>
+    <button data-mode="balanced" class="active">Balanced</button>
+    <button data-mode="wild">Wild</button>
+  </div>
+</div>
+
+<div class="hud">
+  <button id="clearBtn">Start Over</button>
+  <button id="saveBtn">Save Image</button>
+</div>
+
+<script>
+/*
+  Kintsugi Flow
+  -------------
+  An original generative art piece. Each drag across the canvas seeds a
+  branching "repair" — a crack rendered as if filled with molten gold,
+  in the spirit of the Japanese art of kintsugi (mending broken pottery
+  with lacquer dusted in gold). The branching, thickness, and scatter of
+  inlaid flecks are randomized within hand-tuned rules, so every session
+  produces a piece that can't be exactly reproduced.
+
+  No external assets, libraries, or copied code — just canvas 2D drawing
+  and a small recursive branch generator.
+*/
+
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const veil = document.getElementById('veil');
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+// --- Palettes ---
+// Each palette pairs a lacquer background with a repair color that runs
+// from "bright" (near the source of a crack) to "deep" (at its tips).
+// Real kintsugi isn't only gold — silver (gin-tsugi) and platinum repairs
+// exist too — so these four riff on that same idea of a precious metal
+// filling a break, against a different lacquer each time.
+const palettes = {
+  gold: {
+    name: 'Gold',
+    swatch: '#f2c94c',
+    bgDeep: '#0b1613',
+    bgMid: '#142420',
+    bright: [242, 201, 76],
+    deep: [138, 90, 0],
+    fleck: '#f2c94c',
+    accent: '#7a2418'
+  },
+  silver: {
+    name: 'Silver',
+    swatch: '#cfd8dc',
+    bgDeep: '#0d1420',
+    bgMid: '#1a2436',
+    bright: [222, 230, 235],
+    deep: [120, 132, 145],
+    fleck: '#dee6eb',
+    accent: '#3a5a78'
+  },
+  jade: {
+    name: 'Jade',
+    swatch: '#8fd6b0',
+    bgDeep: '#0a1a14',
+    bgMid: '#12261d',
+    bright: [175, 235, 200],
+    deep: [70, 130, 100],
+    fleck: '#c9f2df',
+    accent: '#c96a3e'
+  },
+  copper: {
+    name: 'Copper',
+    swatch: '#d98a4e',
+    bgDeep: '#160e0a',
+    bgMid: '#241611',
+    bright: [230, 150, 90],
+    deep: [120, 60, 30],
+    fleck: '#e6a15f',
+    accent: '#2f4a52'
+  }
+};
+
+let currentPalette = palettes.gold;
+
+function applyPaletteBackground() {
+  document.documentElement.style.setProperty('background',
+    `radial-gradient(ellipse at 50% 20%, ${currentPalette.bgMid}, ${currentPalette.bgDeep} 70%)`);
+  document.body.style.background =
+    `radial-gradient(ellipse at 50% 20%, ${currentPalette.bgMid}, ${currentPalette.bgDeep} 70%)`;
+}
+
+// --- Density modes ---
+// These control how elaborate each crack becomes: how deep the recursion
+// goes and how likely a branch is to split in two.
+const densityModes = {
+  delicate: { depthBonus: -3, splitChance: 0.18 },
+  balanced: { depthBonus: 0, splitChance: 0.32 },
+  wild: { depthBonus: 4, splitChance: 0.48 }
+};
+let currentDensity = densityModes.balanced;
+
+let width, height;
+function resize() {
+  width = window.innerWidth;
+  height = window.innerHeight;
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  canvas.style.width = width + 'px';
+  canvas.style.height = height + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  redrawAll();
+}
+
+// Every completed branch segment gets stored so we can redraw cleanly on resize.
+let segments = [];
+let flecks = [];
+
+function goldColorAt(depth, maxDepth) {
+  const t = Math.min(1, depth / maxDepth);
+  const [r1, g1, b1] = currentPalette.bright;
+  const [r2, g2, b2] = currentPalette.deep;
+  const r = Math.round(r1 + (r2 - r1) * t);
+  const g = Math.round(g1 + (g2 - g1) * t);
+  const b = Math.round(b1 + (b2 - b1) * t);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function drawSegment(seg) {
+  ctx.save();
+  ctx.strokeStyle = seg.color;
+  ctx.lineWidth = seg.width;
+  ctx.lineCap = 'round';
+  const [gr, gg, gb] = currentPalette.bright;
+  ctx.shadowColor = `rgba(${gr}, ${gg}, ${gb}, 0.55)`;
+  ctx.shadowBlur = Math.max(1, seg.width * 1.8);
+  ctx.beginPath();
+  ctx.moveTo(seg.x1, seg.y1);
+  ctx.quadraticCurveTo(seg.cx, seg.cy, seg.x2, seg.y2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFleck(f) {
+  ctx.save();
+  ctx.fillStyle = f.color;
+  ctx.globalAlpha = f.alpha;
+  ctx.beginPath();
+  ctx.ellipse(f.x, f.y, f.r, f.r * 0.7, f.rot, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function redrawAll() {
+  ctx.clearRect(0, 0, width, height);
+  for (const s of segments) drawSegment(s);
+  for (const f of flecks) drawFleck(f);
+}
+
+// Recursive branch: grows from (x, y) in direction `angle`, splitting
+// occasionally, thinning and fading as depth increases.
+function grow(x, y, angle, length, width, depth, maxDepth) {
+  if (depth > maxDepth || length < 4) return;
+
+  const wander = (Math.random() - 0.5) * 0.9;
+  const newAngle = angle + wander;
+  const x2 = x + Math.cos(newAngle) * length;
+  const y2 = y + Math.sin(newAngle) * length;
+  const cx = x + Math.cos(newAngle + (Math.random() - 0.5) * 0.6) * length * 0.5;
+  const cy = y + Math.sin(newAngle + (Math.random() - 0.5) * 0.6) * length * 0.5;
+
+  const seg = {
+    x1: x, y1: y, x2, y2, cx, cy,
+    width: Math.max(0.6, width),
+    color: goldColorAt(depth, maxDepth)
+  };
+  segments.push(seg);
+  drawSegment(seg);
+
+  // occasional gold fleck near the new joint, like a fine inlay speck
+  if (Math.random() < 0.18) {
+    const f = {
+      x: x2 + (Math.random() - 0.5) * 10,
+      y: y2 + (Math.random() - 0.5) * 10,
+      r: Math.random() * 1.6 + 0.6,
+      rot: Math.random() * Math.PI,
+      alpha: Math.random() * 0.5 + 0.3,
+      color: Math.random() < 0.15 ? currentPalette.accent : currentPalette.fleck
+    };
+    flecks.push(f);
+    drawFleck(f);
+  }
+
+  const nextLength = length * (0.78 + Math.random() * 0.08);
+  const nextWidth = width * 0.82;
+
+  // continue the main line
+  grow(x2, y2, newAngle, nextLength, nextWidth, depth + 1, maxDepth);
+
+  // chance to split into a secondary branch
+  if (Math.random() < currentDensity.splitChance && depth < maxDepth - 2) {
+    const branchAngle = newAngle + (Math.random() < 0.5 ? 1 : -1) * (0.4 + Math.random() * 0.5);
+    grow(x2, y2, branchAngle, nextLength * 0.75, nextWidth * 0.85, depth + 2, maxDepth);
+  }
+}
+
+// --- Pointer-driven seeding ---
+let dragging = false;
+let lastPoint = null;
+let lastSeedTime = 0;
+
+function seedFromDrag(x, y) {
+  const now = performance.now();
+  if (now - lastSeedTime < 90) return; // throttle so drags don't overload
+  lastSeedTime = now;
+
+  let angle;
+  if (lastPoint) {
+    angle = Math.atan2(y - lastPoint.y, x - lastPoint.x);
+  } else {
+    angle = Math.random() * Math.PI * 2;
+  }
+  const maxDepth = 9 + Math.floor(Math.random() * 4) + currentDensity.depthBonus;
+  const startWidth = 3.2 + Math.random() * 1.4;
+  const startLength = 26 + Math.random() * 18;
+
+  grow(x, y, angle, startLength, startWidth, 0, maxDepth);
+
+  // and a faint counter-branch so joints feel organic, not just a single stroke
+  if (Math.random() < 0.5) {
+    grow(x, y, angle + Math.PI + (Math.random() - 0.5) * 0.8, startLength * 0.6, startWidth * 0.7, 2, Math.max(4, maxDepth - 3));
+  }
+
+  lastPoint = { x, y };
+}
+
+function pointerPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  const t = e.touches ? e.touches[0] : e;
+  return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+}
+
+function startDrag(e) {
+  dragging = true;
+  lastPoint = null;
+  if (!veil.classList.contains('hidden')) veil.classList.add('hidden');
+  const p = pointerPos(e);
+  seedFromDrag(p.x, p.y);
+  e.preventDefault();
+}
+
+function moveDrag(e) {
+  if (!dragging) return;
+  const p = pointerPos(e);
+  seedFromDrag(p.x, p.y);
+  e.preventDefault();
+}
+
+function endDrag() {
+  dragging = false;
+  lastPoint = null;
+}
+
+canvas.addEventListener('mousedown', startDrag);
+canvas.addEventListener('mousemove', moveDrag);
+window.addEventListener('mouseup', endDrag);
+
+canvas.addEventListener('touchstart', startDrag, { passive: false });
+canvas.addEventListener('touchmove', moveDrag, { passive: false });
+window.addEventListener('touchend', endDrag);
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  segments = [];
+  flecks = [];
+  ctx.clearRect(0, 0, width, height);
+  veil.classList.remove('hidden');
+});
+
+document.getElementById('saveBtn').addEventListener('click', () => {
+  const link = document.createElement('a');
+  link.download = 'kintsugi-flow.png';
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+});
+
+// --- Palette swatches ---
+const swatchContainer = document.getElementById('swatches');
+Object.entries(palettes).forEach(([key, p]) => {
+  const btn = document.createElement('button');
+  btn.className = 'swatch' + (key === 'gold' ? ' active' : '');
+  btn.style.background = p.swatch;
+  btn.title = p.name;
+  btn.addEventListener('click', () => {
+    currentPalette = p;
+    applyPaletteBackground();
+    document.querySelectorAll('.swatch').forEach(s => s.classList.remove('active'));
+    btn.classList.add('active');
+  });
+  swatchContainer.appendChild(btn);
+});
+applyPaletteBackground();
+
+// --- Density buttons ---
+document.querySelectorAll('.density button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    currentDensity = densityModes[btn.dataset.mode];
+    document.querySelectorAll('.density button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+
+// --- Ambient dust motes ---
+// Purely decorative: a handful of slow-drifting specks to make the
+// surface feel alive even before anyone draws on it.
+function spawnMotes(count) {
+  for (let i = 0; i < count; i++) {
+    const mote = document.createElement('div');
+    mote.className = 'mote';
+    const size = Math.random() * 2 + 1;
+    mote.style.width = size + 'px';
+    mote.style.height = size + 'px';
+    mote.style.left = Math.random() * 100 + 'vw';
+    mote.style.top = Math.random() * 100 + 'vh';
+    mote.style.background = 'rgba(233, 226, 208, 0.25)';
+    mote.style.animation = `drift ${18 + Math.random() * 14}s linear infinite`;
+    mote.style.animationDelay = (Math.random() * -20) + 's';
+    document.body.appendChild(mote);
+  }
+}
+
+const moteStyle = document.createElement('style');
+moteStyle.textContent = `
+  @keyframes drift {
+    0%   { transform: translate(0, 0); opacity: 0; }
+    10%  { opacity: 0.5; }
+    50%  { transform: translate(-14px, -22px); }
+    90%  { opacity: 0.5; }
+    100% { transform: translate(10px, -40px); opacity: 0; }
+  }
+`;
+document.head.appendChild(moteStyle);
+spawnMotes(22);
+
+window.addEventListener('resize', resize);
+resize();
+</script>
+
+</body>
+</html>
